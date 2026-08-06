@@ -1,0 +1,10 @@
+.git
+.github
+.env
+.venv
+__pycache__
+*.pyc
+data
+backups
+tests
+COMMUNITY_HELPER_AUDIT.md

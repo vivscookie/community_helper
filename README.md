@@ -1,141 +1,294 @@
-# Discord Bot - Python + Oracle Cloud Free Tier
+# Community Helper
 
-## ⚙️ Especificacoes da VM
+Community Helper turns useful Discord replies into a reviewed, searchable answer library. It is designed for small Oracle Cloud VMs, uses Python's built-in SQLite support, and preserves workflow state across restarts.
 
-| Configuracao | Valor |
-|--------------|-------|
-| **Shape** | VM.Standard.E2.1.Micro |
-| **OCPUs** | 1 |
-| **RAM** | 1 GB |
-| **SO** | Oracle Linux 9 |
-| **Arquitetura** | AMD64 (x86_64) |
-| **Linguagem** | Python 3.11 |
+## Behavior
 
----
+- A message ending in `?` in a configured question channel is treated as a question.
+- An answer must be a Discord reply to that question.
+- The bot sends the answer to the validation channel.
+- Only members with the configured Community Manager role can vote.
+- Three approvals advance the answer to category selection.
+- One rejection only invalidates the answer after the reviewer confirms it with a button. The confirmation expires after two minutes.
+- Approved answers are stored with a category and optional tags.
+- Weekly rankings are derived from stored outcomes and start every Monday in the server's configured timezone.
+- Each Discord server has isolated configuration, answers, votes, and rankings.
 
-## 🚀 Guia Rapido de Deploy
+All thresholds and expiry periods can be changed through environment variables. Server-specific channel, role, and timezone settings are changed inside Discord and persisted in SQLite.
 
-### 1. Criar VM no Oracle Cloud
+## Discord setup
 
-1. Acesse: https://cloud.oracle.com
-2. Menu → **Compute → Instances → Create Instance**
-3. Configuracao:
-   - **Name**: `discord-bot-vm`
-   - **Image**: `Oracle Linux 9`
-   - **Shape**: `VM.Standard.E2.1.Micro`
-   - **Boot Volume**: 50 GB
-   - **Add SSH Keys**: Generate ou upload
+Create a bot application in the Discord Developer Portal and enable these **Privileged Gateway Intents**:
 
-### 2. Configurar rede
+- Message Content Intent
+- Server Members Intent
 
-1. **Networking → VCN Wizard → Create VCN with Internet Connectivity**
-2. Na VM: marcar **Public IPv4 address = Yes**
+Invite it with permissions to view channels, send messages, embed links, add reactions, read message history, manage messages, and use external emoji if your server needs them. Do not grant Administrator unless your own policy requires it.
 
-### 3. Conectar na VM
+The zero-configuration naming defaults are:
+
+- Validation channel: `answer-validation`
+- Manager role: `Community Manager`
+- Question channel suffixes: `question-desk` and `balcao-de-perguntas`
+
+Emoji-prefixed channel names such as `💬-question-desk` are supported. Explicit IDs configured with `!helper` are safer if names change.
+
+## Commands
+
+User commands:
+
+- `!ranking` — current Monday-to-Monday ranking
+- `!library [search terms]` — find saved answers; add `cat:Technical` to filter
+- `!answer <id>` — show one full saved answer
+- `!categories` — list available categories
+- `!help` — command help
+
+Manage Server permission is required for configuration commands:
+
+- `!helper status`
+- `!helper validation #channel`
+- `!helper role @role`
+- `!helper source add #channel`
+- `!helper source remove #channel`
+- `!helper timezone America/Argentina/Buenos_Aires`
+
+## Testing the pull request
+
+Use this procedure before merging the production-ready branch into `main`. Testing should happen in a separate Discord test server with a newly rotated token and disposable data—not in the live community server.
+
+### 1. Download the test branch
+
+Run these commands in a terminal on the computer or Oracle VM that will run the test. Start from the **parent folder** where you want Git to create a new project folder; do not run them inside another `community_helper` checkout.
+
+The branch must already be pushed to GitHub before this command will work:
 
 ```bash
-ssh -i ~/.ssh/sua-chave.pem opc@SEU_IP_PUBLICO
+git clone --branch codex/production-ready-python --single-branch \
+  https://github.com/vivscookie/community_helper.git community-helper-test
+cd community-helper-test
 ```
 
-### 4. Instalar Docker
+On Windows, open PowerShell, use `Set-Location` to enter the desired parent folder, and run the same `git clone` command on one line. A fresh clone is recommended because it cannot overwrite existing project files or data.
+
+### 2. Configure the test Discord application
+
+In the Discord Developer Portal:
+
+1. Reset the bot token if the previous token appeared in any message, document, screenshot, log, or repository.
+2. Enable **Message Content Intent** and **Server Members Intent**.
+3. Invite the bot to a separate test server with the permissions listed in [Discord setup](#discord-setup).
+4. Never send the token through Discord, a pull-request comment, or an issue.
+
+Create the local environment file:
 
 ```bash
-sudo dnf update -y
-sudo dnf install -y git curl
-
-sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
-sudo systemctl enable --now docker
-sudo usermod -aG docker $USER
-
-# Logout e login de novo
-exit
-ssh -i ~/.ssh/sua-chave.pem opc@SEU_IP_PUBLICO
+cp .env.example .env
 ```
 
-### 5. Clonar projeto
+On Windows PowerShell, use:
 
-```bash
-cd ~
-git clone https://github.com/SEU_USUARIO/meu-bot-discord.git
-cd meu-bot-discord
+```powershell
+Copy-Item .env.example .env
 ```
 
-### 6. Configurar .env
+Open `.env` locally and replace only the `DISCORD_TOKEN` placeholder. The file is ignored by Git. Confirm that `MIN_APPROVALS=3` for the final acceptance test.
+
+### 3. Start the test bot
+
+From inside the fresh `community-helper-test` folder:
 
 ```bash
-echo "DISCORD_TOKEN=SEU_TOKEN_AQUI" > .env
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 bot
 ```
 
-### 7. Deploy
+The container should become healthy and the bot should appear online. If it does not, use the troubleshooting section below; do not publish the contents of `.env`.
 
-```bash
-chmod +x deploy-oracle.sh
-./deploy-oracle.sh
+### 4. Configure the test server
+
+Create or choose:
+
+- A question channel, such as `💬-question-desk`
+- A validation channel, such as `answer-validation`
+- A `Community Manager` role
+- Three different test members with that role for the three-approval test
+
+From Discord, a member with **Manage Server** permission should run:
+
+```text
+!helper validation #answer-validation
+!helper role @Community Manager
+!helper source add #question-desk
+!helper timezone America/Argentina/Buenos_Aires
+!helper status
 ```
 
-Ou manualmente:
+`!helper status` should show the selected channel, role, source, timezone, and three required approvals.
+
+### 5. Acceptance checklist
+
+Use fresh questions and answers for each independent scenario.
+
+- [ ] A message not ending in `?` is ignored as a question.
+- [ ] A question ending in `?` is registered without creating a validation immediately.
+- [ ] A normal message that is not a Discord reply is not accepted as an answer.
+- [ ] A reply to the question creates one embed in `answer-validation`.
+- [ ] A member without the manager role cannot vote successfully.
+- [ ] Removing or switching a manager reaction updates the stored vote correctly.
+- [ ] Three different Community Managers approving advances the answer exactly once.
+- [ ] The answer author or a manager can save it as General or enter a category and tags.
+- [ ] `!library`, `!library <term>`, `!library cat:<category>`, `!categories`, and `!answer <id>` return the saved entry.
+- [ ] `!ranking` shows the approved answer and uses the configured Monday-to-Monday timezone.
+- [ ] On a new answer, pressing rejection and then **Cancel** lets validation continue.
+- [ ] On a new answer, leaving the rejection confirmation untouched makes it expire without rejecting the answer.
+- [ ] On a new answer, one manager pressing **Confirm rejection** invalidates it even if approvals exist.
+- [ ] Repeating Discord events or clicking an old button does not save or score an answer twice.
+- [ ] If available, configure a second test server and confirm its settings, library, and ranking are isolated.
+
+### 6. Restart recovery test
+
+Create another answer, give it one or two approvals, and restart the container:
+
 ```bash
+docker compose restart bot
+docker compose logs --tail=100 bot
+```
+
+After the bot returns online, add the remaining approval. The existing validation should continue normally and appear only once in the library and ranking.
+
+### 7. Backup and recovery test
+
+Only perform this with the disposable test database:
+
+```bash
+chmod +x scripts/*.sh
+./scripts/backup.sh
+```
+
+Confirm that a verified file appears in `data/backups/`. Save one more test answer, then restore the earlier backup using the exact filename printed by the backup command:
+
+```bash
+./scripts/restore.sh data/backups/community-helper-YYYYMMDDTHHMMSSZ.db
+```
+
+The bot should return online, and the library should match the earlier backup. The restore procedure also creates a pre-restore safety copy.
+
+On Windows PowerShell without a Bash environment, use the equivalent Docker commands:
+
+```powershell
+docker compose exec -T bot python -m community_helper.maintenance backup /app/data/library.db /app/data/backups
+docker compose stop bot
+docker compose run --rm --no-deps bot python -m community_helper.maintenance restore /app/data/backups/community-helper-YYYYMMDDTHHMMSSZ.db /app/data/library.db --confirm
+docker compose up -d bot
+```
+
+### 8. Review and report
+
+Review the pull-request files and record whether every acceptance item passed. If something fails, report:
+
+- The checklist item and expected behavior
+- What actually happened
+- The approximate time and relevant Discord channel
+- Sanitized output from `docker compose ps` and `docker compose logs --tail=200 bot`
+
+Do **not** attach `.env`, the token, the SQLite database, backups, or unredacted user data. After testing, stop the bot with `docker compose down`; test data remains in `data/` unless intentionally removed.
+
+Once the checklist passes and the pull request is approved, merge it into `main`. Merging updates GitHub but does not automatically update or restart the Oracle VM.
+
+## Local development
+
+Python 3.11 or newer is required.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+cp .env.example .env
+# Put a newly rotated development token in .env
+python -m community_helper
+```
+
+The application metadata pins direct dependencies; `requirements.lock` also pins the resolved runtime set used by CI and Docker.
+
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` and copy with `Copy-Item .env.example .env`.
+
+Offline verification does not require a Discord token:
+
+```bash
+python -m compileall -q src tests
+python -m unittest discover -s tests -v
+```
+
+## Docker
+
+```bash
+cp .env.example .env
+# Edit .env and insert the newly rotated Discord token
 docker compose up -d --build
 docker compose logs -f bot
 ```
 
----
+The container has no network port because Discord bots make outbound connections. It runs as a non-root user with a read-only root filesystem. Persistent data is stored in `./data`. The deployment script builds that user with the VM account's numeric user/group IDs so the mounted directory remains writable without broad permissions.
 
-## 📊 Comandos uteis
+## Oracle Cloud deployment
 
-| Comando | Descricao |
-|---------|-----------|
-| `docker compose logs -f bot` | Logs em tempo real |
-| `docker compose restart bot` | Reiniciar bot |
-| `docker compose down` | Parar bot |
-| `docker compose exec bot bash` | Shell do container |
-| `docker stats discord-validation-bot` | Monitorar recursos |
-
----
-
-## 💾 Backup
+Recommended target: Oracle Linux 9 on `VM.Standard.E2.1.Micro` with Docker Engine and the Compose plugin installed.
 
 ```bash
-chmod +x backup.sh
-./backup.sh
+git clone https://github.com/vivscookie/community_helper.git
+cd community_helper
+cp .env.example .env
+# Edit .env with the rotated token
+chmod +x scripts/*.sh
+./scripts/deploy-oracle.sh
 ```
 
-Cron diario:
+The deployment script validates configuration, locks down local data permissions, builds the pinned Python image, and starts the bot. It deliberately does not install operating-system packages or modify firewall/SSH settings.
+
+Useful operations:
+
 ```bash
-crontab -e
-# Adicione:
-0 3 * * * /home/opc/meu-bot-discord/backup.sh >> /home/opc/backups/backup.log 2>&1
+docker compose ps
+docker compose logs --tail=200 bot
+docker compose restart bot
+docker compose down
 ```
 
----
+## Backup and recovery
 
-## 🐍 Por que Python?
+Create an online, integrity-checked SQLite backup:
 
-| Vantagem | Descricao |
-|----------|-----------|
-| **SQLite nativo** | `sqlite3` ja vem no Python, sem instalar nada |
-| **Menor consumo de RAM** | Python + discord.py usa menos memoria que Node.js + discord.js |
-| **Sem compilacao nativa** | Nao precisa de gcc/make para instalar dependencias |
-| **Mais leve no E2.1.Micro** | 1GB RAM e suficiente para rodar confortavelmente |
-
----
-
-## 🔧 Troubleshooting
-
-### "Cannot connect to Docker daemon"
 ```bash
-sudo usermod -aG docker $USER
-# Faca logout e login de novo
+./scripts/backup.sh
 ```
 
-### Bot nao aparece online
+Backups appear in `data/backups/`. Copy them to a different machine or storage service; a backup on the same VM does not protect against VM or disk loss.
+
+Restore one backup (this briefly stops the bot and first preserves the current database):
+
 ```bash
-docker compose logs bot
-# Verifique se o DISCORD_TOKEN esta correto no .env
+./scripts/restore.sh data/backups/community-helper-YYYYMMDDTHHMMSSZ.db
 ```
 
-### Sem espaco em disco
-```bash
-docker system prune -a -f --volumes
-```
+Test recovery periodically on a disposable copy. Do not manually copy `library.db` while the bot is writing to it; use the backup command.
+
+## Security and secrets
+
+- Never commit `.env`, a bot token, the SQLite database, or backups.
+- Rotate any token that has appeared in chat, logs, screenshots, or Git history before first launch.
+- Use a separate Discord application/server for testing.
+- Restrict VM SSH access and keep Oracle Linux, Docker, and dependencies patched.
+- Treat database backups as private community data.
+
+See [SECURITY.md](SECURITY.md) for reporting guidance.
+
+## Troubleshooting
+
+If the bot is offline, run `docker compose ps` and `docker compose logs --tail=200 bot`. A token error means the token must be replaced in `.env`; do not paste it into Discord or an issue.
+
+If answers are not submitted, check `!helper status`, confirm the bot can see both channels, and verify the answer is a Discord reply to a question less than 24 hours old.
+
+If votes are ignored, confirm the reviewer has the configured role and that the bot has Manage Messages permission to remove invalid or opposite reactions.
+
+If the health check fails, create a backup if possible, stop the bot, and run SQLite recovery only on a copied database.
