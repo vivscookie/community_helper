@@ -235,6 +235,8 @@ The container has no network port because Discord bots make outbound connections
 
 Recommended target: Oracle Linux 9 on `VM.Standard.E2.1.Micro` with Docker Engine and the Compose plugin installed.
 
+If this is your first deployment, use the step-by-step [Oracle setup guide for beginners](ORACLE_SETUP_FOR_BEGINNERS.md). It starts with creating the VM and explains where every command runs, how to protect the token, what success looks like, and what to report if a step fails.
+
 ```bash
 git clone https://github.com/vivscookie/community_helper.git
 cd community_helper
